@@ -1,0 +1,66 @@
+{
+    "products": {
+        "2": {
+            "id": 2,
+            "name": "衛生紙",
+            "pack_size": 6,
+            "price": 120
+        },
+        "3": {
+            "id": 3,
+            "name": "奇異果",
+            "pack_size": 6,
+            "price": 150
+        },
+        "4": {
+            "id": 4,
+            "name": "檸檬派",
+            "pack_size": 12,
+            "price": 300
+        }
+    },
+    "demands": [
+        {
+            "user": "ryle",
+            "pid": 2,
+            "qty": 6,
+            "status": "pending"
+        },
+        {
+            "user": "mandy",
+            "pid": 3,
+            "qty": 5,
+            "status": "pending"
+        },
+        {
+            "user": "moris",
+            "pid": 3,
+            "qty": 5,
+            "status": "pending"
+        }
+    ],
+    "orders": [
+        {
+            "id": 1,
+            "user": "Group_Buy_System",
+            "items": [
+                {
+                    "pid": 2,
+                    "qty": 6
+                }
+            ],
+            "total_price": 720
+        },
+        {
+            "id": 2,
+            "user": "Group_Buy_System",
+            "items": [
+                {
+                    "pid": 3,
+                    "qty": 6
+                }
+            ],
+            "total_price": 900
+        }
+    ]
+}
