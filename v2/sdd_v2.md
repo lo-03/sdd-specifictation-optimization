@@ -45,12 +45,32 @@ v2.0 轉向了「產品化」與「資料完整性」的強化。演化重點包
 
 ---
 
-## 4. 向下相容性實作細節
+## 4. 向下相容性設計 (Backward Compatibility)
 
- v2.0 必須在不修改 `v1/` 資料夾的前提下運行，我採取的策略如下：
+為了確保系統從 v1.0 平滑演進至 v2.0，本專案在指令集上採取了「全相容增量更新」策略。
 
-* **欄位選擇性載入**：在 `models.py` 中，`Demand` 的 `timestamp` 設有預設值（例如 `"N/A"`）。當讀取 v1.0 的 `storage.json` 時，系統會自動補齊缺失欄位，避免 `KeyError`。
-* **介面橋接**：v2.0 的指令完全相容 v1.0。原本的 `status` 指令依然可以正確運作，並能即時反映出透過 `update-demand` 修改後的最新數據。
+### 完整指令集與相容性矩陣
+
+| 分類 | 指令範例 | 功能說明 | v2.0 變更點 | 相容性 |
+| :--- | :--- | :--- | :--- | :--- |
+| **商品管理** | `add-prod <name> <size> <price>` | 新增商品，自動分配 ID | 無變更 | ✅ |
+| | `delete-prod <pid>` | 刪除商品及其所有認購 | 無變更 | ✅ |
+| **認購操作** | `demand <pid> <user> <qty>` | 提交認購意願 | **新增：** 重複認購攔截 | ✅ |
+| | `update-demand <pid> <user> <qty>` | 修改現有認購數量 | **新增指令：** 維持優先序 | 🆕 |
+| | `cancel-demand <pid> <user>` | 取消特定使用者的認購 | 無變更 | ✅ |
+| **報表輸出** | `status <pid>` | 查看單一商品進度 | 無變更 | ✅ |
+| | `summary` | **全商品總覽** | **新增指令：** 標示成團狀態 | 🆕 |
+| | `report-prod <pid>` | 採購單：計算整箱量 | 無變更 | ✅ |
+| | `report-user <user>` | 取貨單：計算個人獲配 | 無變更 | ✅ |
+| **系統維護** | `clear` | 重置資料庫 | **優化：** 支援 `--force` 旗標 | ✅ |
+
+### 破壞性變更 (Breaking Changes)
+> **本版本無 Breaking Changes。**
+> v2.0 完整保留了 v1.0 的所有 CLI 進入點。原本的自動化指令腳本在不經修改的情況下均可於 v2.0 環境中正常執行。
+
+### 遷移策略 (Migration Strategy)
+- **資料自動升級 (Schema-on-Read)**：v2.0 在讀取不含 `timestamp` 的 v1.0 JSON 資料時，會自動補齊預設值。
+- **原地遷移 (In-place Migration)**：無需執行額外的 `migrate.py` 腳本。當使用者執行任何寫入指令（如 `demand` 或 `update-demand`）時，資料會自動以包含時間戳記的新格式儲存回 `storage.json`。
 
 ---
 
@@ -95,10 +115,53 @@ python main.py summary
 
 ## 7. 已知限制與未來改進方向 (v3.0)
 目前限制
--併發控制：目前使用 JSON 檔案存取，不支援多使用者同時寫入。
--分頁處理：當商品數量極大時，summary 輸出會過長。
+* 併發控制：目前使用 JSON 檔案存取，不支援多使用者同時寫入。
+* 分頁處理：當商品數量極大時，summary 輸出會過長。
 
 v3.0 展望
--資料庫遷移：從 JSON 轉向 SQLite 存儲，提供 ACID 事務支持。
--API 化：整合 FastAPI，讓系統能從 CLI 擴展至 Web 與 Mobile App。
--智慧分配邏輯：實作 v1 預留的 Order 類別，根據庫存自動計算「候補名單」。
+* 資料庫遷移：從 JSON 轉向 SQLite 存儲，提供 ACID 事務支持。
+* API 化：整合 FastAPI，讓系統能從 CLI 擴展至 Web 與 Mobile App。
+* 智慧分配邏輯：實作 v1 預留的 Order 類別，根據庫存自動計算「候補名單」。
+
+---
+
+## Mermaid 流程圖
+### 系統架構圖（Architecture Diagram）
+```mermaid
+graph TD
+    A[CLI Input] --> B{Command Parser}
+    B -->|demand| C[Duplicate Check]
+    B -->|update-demand| D[In-place Update]
+    B -->|summary| E[Global Progress Aggregator]
+    B -->|clear --force| F[Direct Reset]
+    
+    C --> G[(JSON Storage)]
+    D --> G
+    E --> G
+    F --> G
+    
+    subgraph "Data Integrity"
+    G --> H[Timestamping]
+    G --> I[FIFO Order Preserved]
+    end
+```
+
+### 核心功能流程圖（Sequence / Flowchart）
+```mermaid
+sequenceDiagram
+    participant U as User (CLI)
+    participant M as Main Logic
+    participant S as Storage
+    participant DB as storage.json
+
+    U->>M: 執行 update-demand <pid> <user> <qty>
+    M->>S: 呼叫 update_demand_qty()
+    S->>S: 遍歷 demands 列表尋找匹配項
+    alt 找到匹配項
+        S->>S: 原地更新 qty 屬性 (Index 不變)
+        S->>DB: 執行 save() 寫入檔案
+        M-->>U: 回傳 ✅ 更新成功
+    else 找不到匹配項
+        M-->>U: 回傳 ❌ 錯誤：找不到紀錄
+    end
+```
