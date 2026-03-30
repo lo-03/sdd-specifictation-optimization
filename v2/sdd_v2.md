@@ -1,167 +1,122 @@
-# 團購認購管理引擎 (CGB-Engine) 專案紀錄
+# CGB-Engine 循環團購引擎 v2.0 系統設計文件 (SDD)
 
-## 1. 專案簡介
+## 1. 專案概覽
+- **程式名稱**：CGB-Engine (Cycle Group Buy Engine)
+- **版本**：v2.0
+- **一句話描述**：具備**時間戳記追蹤**與**原地修改邏輯**的 CLI 團購管理系統。
+- **目標使用者**：專業團購主、辦公室採購窗口。
+- **核心價值**：在維持 FIFO 優先權的前提下，提供更靈活的認購修改機制與全局進度監控，確保團購數據的完整性與操作的便利性。
 
-### v1.0 的功能描述與設計動機
-v1.0 的核心目標是建立一個強健的 **FIFO (First-In-First-Out) 認購原型**。設計動機源於解決辦公室團購中「誰先下單誰先得」的公平性問題。透過簡單的 CLI 介面，實現了商品上架、認購登記與基本的成箱進度計算，為後續的自動化採購分配奠定基礎。
+## 2. CLI 指令規格
 
-### 從 v1.0 到 v2.0 的演化摘要
-v2.0 轉向了「產品化」與「資料完整性」的強化。演化重點包含：
-* **資料追蹤**：引入時間戳記（Timestamp）以確保審計追蹤。
-* **操作靈活性**：新增 `update-demand` 解決「改單即失去優先權」的使用者痛點。
-* **全局決策**：提供 `summary` 視覺化報表，讓團購主能一目了然所有商品的成團狀態。
+### `python main.py <command> [arguments]`
 
----
+| 指令 | 參數 | 說明 | v2.0 變動點 |
+|:--- |:--- |:--- |:--- |
+| `add-prod` | `name, size, price` | 新增商品項目，系統自動分配 ID | 無變動 |
+| `demand` | `pid, user, qty` | 提交認購意願，計算循環箱數進度 | **新增**：重複認購攔截邏輯 |
+| `update-demand`| `pid, user, qty` | **修改認購數量** | **新增指令**：維持原始優先序 |
+| `status` | `pid` | 查看商品目前累計認購數與循環百分比 | 無變動 |
+| `summary` | (無) | **全商品總覽** | **新增指令**：標示成團狀態 `[★]` |
+| `report-prod` | `pid` | **採購單**：計算整箱採購量並分配名單 | 無變動 |
+| `report-user` | `user` | **取貨單**：計算特定客戶獲配清單 | 無變動 |
+| `delete-prod` | `pid` | 刪除商品及其關連之所有認購紀錄 | 無變動 |
+| `cancel-demand`| `pid, user` | 取消特定使用者對該商品的認購需求 | 無變動 |
+| `clear` | `--force` (可選) | 重置資料庫，清空所有存檔內容 | **新增**：`--force` 旗標跳過確認 |
 
-## 2. v1.0 設計決策 (Design Decisions)
+## 3. 核心業務邏輯與資料模型
 
-在開發 v1.0 時，即便當時需求尚未明確，我仍預先考量了系統的**前瞻性（Forward-Looking Design）**：
+### 核心規則：原地修改與優先權維持 (In-place Update)
+- **FIFO 永久性**：使用者的優先權由其第一次提交 `demand` 的順序決定。
+- **修改邏輯**：執行 `update-demand` 時，系統僅修改該筆紀錄的 `qty` 數值，不移動其在資料序列中的位置，確保排序權重不變。
+- **重複防止**：系統禁止對同一商品進行多次 `demand`，強制使用者透過 `update-demand` 異動以維護資料一致性。
 
-* **資料存取層分離 (`storage.py`)**：
-    * **決策**：不將 JSON 讀寫寫在 `main.py`，而是獨立出 `JSONStorage` 類別。
-    * **技術理由**：這是一種 DAO (Data Access Object) 模式的實踐。這讓 v2.0 在新增「修改」與「清除」邏輯時，只需在 Storage 層擴充方法，而不必改動業務邏輯，維持了代碼的整潔。
-* **模型類別化 (`models.py`)**：
-    * **決策**：使用 `dataclass` 定義 `Product`、`Demand` 與 `Order`。
-    * **技術理由**：相對於直接操作字典（Dict），物件化結構讓進度計算（`get_progress`）能封裝在模型內部。v2.0 擴充時間戳記欄位時，也只需在 `Demand` 類別新增一個變數即可。
-* **預留 `Order` 模型**：
-    * **決策**：在 v1.0 即定義了 `Order` 類別。
-    * **技術理由**：預判系統終將走向「結帳」與「分配」階段，保留此結構方便日後實作「採購單」與「取貨單」的實體映射。
-* **使用 `argparse` 的 `subparsers` 結構**：
-    * **決策**：採用子指令（Command-based）設計。
-    * **技術理由**：這種設計允許系統無限增加新功能（如 v2.0 的 `summary`）而不會導致參數衝突，確保了 CLI 介面的可擴展性。
+### 資料模型
+#### Product
+- `id`: int (PK, 自動遞增)
+- `name`: str (商品名稱)
+- `pack_size`: int (每箱入數，成團基數)
+- `price`: int (單價)
 
----
+#### Demand
+- `user`: str (使用者名稱)
+- `pid`: int (關連商品 ID)
+- `qty`: int (認購數量)
+- **`timestamp`**: str (**v2.0 新增**，格式：`YYYY-MM-DD HH:MM:SS`)
 
-## 3. v2.0 實作說明
+## 4. 模組架構
 
-### 需求映射與 SDD 實作
-在閱讀 `requirements_v2.md` 後，我將客戶痛點映射至系統邏輯：
-* **重複認購攔截**：在 `demand` 流程中加入 `any()` 條件判斷，確保資料唯一性。
-* **原地修改 (In-place Update)**：在 `storage.py` 中透過 index 定位修改，而非先刪後增，物理性地保證了 JSON 陣列中的順序，達成 **FIFO 優先權維持**。
-
-### 非顯而易見的實作選擇
-* **視覺化標記邏輯**：在 `summary` 中，透過 `res['is_full']` 判斷是否顯示 `[★ 可成團]`。
-    * **選擇原因**：將「業務規則（滿一箱）」與「視覺呈現（星星符號）」分離，未來若要更改標記符號（例如改成顏色顯示），只需修改一行 Print 邏輯。
-
----
-
-## 4. 向下相容性設計 (Backward Compatibility)
-
-為了確保系統從 v1.0 平滑演進至 v2.0，本專案在指令集上採取了「全相容增量更新」策略。
-
-### 完整指令集與相容性矩陣
-
-| 分類 | 指令範例 | 功能說明 | v2.0 變更點 | 相容性 |
-| :--- | :--- | :--- | :--- | :--- |
-| **商品管理** | `add-prod <name> <size> <price>` | 新增商品，自動分配 ID | 無變更 | ✅ |
-| | `delete-prod <pid>` | 刪除商品及其所有認購 | 無變更 | ✅ |
-| **認購操作** | `demand <pid> <user> <qty>` | 提交認購意願 | **新增：** 重複認購攔截 | ✅ |
-| | `update-demand <pid> <user> <qty>` | 修改現有認購數量 | **新增指令：** 維持優先序 | 🆕 |
-| | `cancel-demand <pid> <user>` | 取消特定使用者的認購 | 無變更 | ✅ |
-| **報表輸出** | `status <pid>` | 查看單一商品進度 | 無變更 | ✅ |
-| | `summary` | **全商品總覽** | **新增指令：** 標示成團狀態 | 🆕 |
-| | `report-prod <pid>` | 採購單：計算整箱量 | 無變更 | ✅ |
-| | `report-user <user>` | 取貨單：計算個人獲配 | 無變更 | ✅ |
-| **系統維護** | `clear` | 重置資料庫 | **優化：** 支援 `--force` 旗標 | ✅ |
-
-### 破壞性變更 (Breaking Changes)
-> **本版本無 Breaking Changes。**
-> v2.0 完整保留了 v1.0 的所有 CLI 進入點。原本的自動化指令腳本在不經修改的情況下均可於 v2.0 環境中正常執行。
-
-### 遷移策略 (Migration Strategy)
-- **資料自動升級 (Schema-on-Read)**：v2.0 在讀取不含 `timestamp` 的 v1.0 JSON 資料時，會自動補齊預設值。
-- **原地遷移 (In-place Migration)**：無需執行額外的 `migrate.py` 腳本。當使用者執行任何寫入指令（如 `demand` 或 `update-demand`）時，資料會自動以包含時間戳記的新格式儲存回 `storage.json`。
-
----
-
-## 5. 架構演化比較
-
-| 面向 | v1.0 (基礎版) | v2.0 (演化版) |
-| :--- | :--- | :--- |
-| **資料模型** | 靜態屬性 | 增量屬性 (新增 Timestamp) |
-| **資料完整性** | 無檢查 | 嚴格攔截重複認購 |
-| **報表深度** | 單一商品查詢 (`status`) | 全局狀態掃描 (`summary`) |
-| **FIFO 維持** | 僅靠新增順序 | 支援原地數量更新不更動優先序 |
-
----
-
-## 6. 環境需求與執行方式
-
-### 執行環境
-* Python 3.10+
-* 標準庫：`argparse`, `json`, `dataclasses`
-
-### 測試指令集 (v2.0)
-```bash
-# 1. 進入 v2 資料夾
-cd v2/
-
-# 2. 清空資料庫並新增商品 (驗證 --force)
-python main.py clear --force
-python main.py add-prod 咖啡 10 150
-
-# 3. 認購商品 (驗證重複檢查)
-python main.py demand 1 Alice 5
-python main.py demand 1 Alice 5   # 此行應被攔截
-
-# 4. 修改數量 (驗證優先序不變)
-python main.py update-demand 1 Alice 15
-
-# 5. 全局總覽 (驗證視覺化標記)
-python main.py summary
-```
-
----
-
-## 7. 已知限制與未來改進方向 (v3.0)
-目前限制
-* 併發控制：目前使用 JSON 檔案存取，不支援多使用者同時寫入。
-* 分頁處理：當商品數量極大時，summary 輸出會過長。
-
-v3.0 展望
-* 資料庫遷移：從 JSON 轉向 SQLite 存儲，提供 ACID 事務支持。
-* API 化：整合 FastAPI，讓系統能從 CLI 擴展至 Web 與 Mobile App。
-* 智慧分配邏輯：實作 v1 預留的 Order 類別，根據庫存自動計算「候補名單」。
-
----
-
-## Mermaid 流程圖
-### 系統架構圖（Architecture Diagram）
 ```mermaid
 graph TD
-    A[CLI Input] --> B{Command Parser}
-    B -->|demand| C[Duplicate Check]
-    B -->|update-demand| D[In-place Update]
-    B -->|summary| E[Global Progress Aggregator]
-    B -->|clear --force| F[Direct Reset]
+    A[main.py: CLI Entry] --> B[storage.py: JSON Repository]
+    A --> D[models.py: Domain Logic]
+    B --> C[(storage.json)]
+    D -->|計算分配/進度| A
     
-    C --> G[(JSON Storage)]
-    D --> G
-    E --> G
-    F --> G
-    
-    subgraph "Data Integrity"
-    G --> H[Timestamping]
-    G --> I[FIFO Order Preserved]
+    subgraph v2_Enhancement
+    E[Duplicate Checker]
+    F[In-place Modifier]
+    G[Global Aggregator]
     end
+    
+    A --> E
+    A --> F
+    A --> G
 ```
-
-### 核心功能流程圖（Sequence / Flowchart）
+## 5. 必要新增章節①：Mermaid 流程圖
+以下呈現 update-demand 的核心處理流程，強調如何在不更動索引 (Index) 的情況下完成數據更新。
 ```mermaid
 sequenceDiagram
-    participant U as User (CLI)
-    participant M as Main Logic
-    participant S as Storage
+    participant U as User
+    participant M as Main (CLI)
+    participant S as Storage (DAO)
     participant DB as storage.json
 
-    U->>M: 執行 update-demand <pid> <user> <qty>
-    M->>S: 呼叫 update_demand_qty()
-    S->>S: 遍歷 demands 列表尋找匹配項
-    alt 找到匹配項
-        S->>S: 原地更新 qty 屬性 (Index 不變)
+    U->>M: 執行 update-demand 1 Alice 20
+    M->>S: 呼叫 update_demand_qty(pid, user, qty)
+    S->>S: 遍歷 demands 列表
+    alt 找到匹配的 (pid, user)
+        S->>S: 直接更新該位置的 qty 數值
         S->>DB: 執行 save() 寫入檔案
-        M-->>U: 回傳 ✅ 更新成功
-    else 找不到匹配項
-        M-->>U: 回傳 ❌ 錯誤：找不到紀錄
+        M-->>U: ✅ 更新成功 (優先序不變)
+    else 找不到紀錄
+        M-->>U: ❌ 錯誤：找不到原始紀錄
     end
 ```
+## 6. 必要新增章節②：向下相容性說明 (Backward Compatibility)
+資料層相容 (Data Layer)
+- Schema-on-Read：v2.0 的載入邏輯在讀取 v1.0 產出的 storage.json 時，若發現 Demand 紀錄缺少 timestamp 欄位，會自動補足預設值（如 "N/A"），確保讀取過程不會崩潰。
+
+- 自動升級：當使用者在 v2.0 環境下執行寫入操作（如更新數量）時，系統會自動將該筆資料以包含時間戳記的新格式儲存。
+
+介面層相容 (Interface Layer)
+- 指令繼承：v2.0 完整保留並支持所有 v1.0 的指令名稱與參數結構。
+
+- 行為一致性：原本在 v1.0 撰寫的自動化腳本或批次檔，在不修改內容的情況下，於 v2.0 仍能產出相同的結果。
+
+## 7. 錯誤處理規格 (v2.0 增補)
+
+針對 v2.0 新增的業務邏輯，系統擴展了以下錯誤處理機制，確保資料操作的安全性與一致性：
+
+| 情境 | 預期行為 | 退出碼 | 備註 |
+| :--- | :--- | :--- | :--- |
+| **重複認購攔截** | 輸出 `⚠️ 使用者 {user} 已有認購紀錄，請使用 update-demand 修改。` | 1 | 防止同一使用者對同一商品產生多筆獨立需求 |
+| **修改不存在紀錄** | 輸出 `❌ 找不到原始認購紀錄` | 1 | 執行 `update-demand` 時若資料庫無對應 (pid, user) 組合 |
+| **負數或零值限制** | 輸出 `❌ 錯誤: 認購數量必須大於 0` | 1 | 針對 `demand` 與 `update-demand` 的數量校驗 |
+| **無效商品 ID** | 輸出 `❌ 錯誤: 找不到商品 ID {pid}` | 1 | 認購時指向不存在的商品 |
+| **自動化腳本支援** | 使用 `clear --force` 時直接重置，不中斷程序 | 0 | 針對 CI/CD 或批次測試環境優化 |
+
+---
+
+## 8. 測試案例 (v2.0 驗證基準)
+
+本章節定義了驗證 v2.0 核心功能是否達標的具體測試路徑。
+
+| # | 輸入指令 | 預期輸出 / 關鍵行為 | 通過條件 (Validation) |
+| :--- | :--- | :--- | :--- |
+| **1** | `demand 1 Alice 6` | `✅ Alice 認購成功` | 檢查 `storage.json` 確認該紀錄已自動產生 `timestamp` 欄位 |
+| **2** | `demand 1 Alice 2` | `⚠️ 使用者 Alice 已有認購紀錄...` | 系統成功擋下重複認購，未產生冗餘資料 |
+| **3** | `update-demand 1 Alice 15` | `✅ 已更新 Alice 的認購數量為 15` | 執行 `status 1` 驗證 Alice 的排序依然維持在隊列首位 (FIFO 維持) |
+| **4** | `summary` | 輸出包含 `ID`, `商品名稱`, `進度` 及 `[★]` 標籤 | 驗證系統能一次性彙整所有商品的循環箱數達成率 |
+| **5** | `clear --force` | `🧹 已清除 X 項商品、Y 筆認購。` | 系統無須彈出確認視窗 (y/n) 即可完成資料重置 |
+| **6** | `status 1` (載入 v1 資料) | 正常顯示進度，不發生崩潰 | 驗證向下相容邏輯：成功處理缺少 `timestamp` 的舊版 JSON 紀錄 |
