@@ -95,13 +95,10 @@ python main.py summary
 
 ## 7. 已知限制與未來改進方向 (v3.0)
 目前限制
-併發控制：目前使用 JSON 檔案存取，不支援多使用者同時寫入。
-
-分頁處理：當商品數量極大時，summary 輸出會過長。
+-併發控制：目前使用 JSON 檔案存取，不支援多使用者同時寫入。
+-分頁處理：當商品數量極大時，summary 輸出會過長。
 
 v3.0 展望
-資料庫遷移：從 JSON 轉向 SQLite 存儲，提供 ACID 事務支持。
-
-API 化：整合 FastAPI，讓系統能從 CLI 擴展至 Web 與 Mobile App。
-
-智慧分配邏輯：實作 v1 預留的 Order 類別，根據庫存自動計算「候補名單」。
+-資料庫遷移：從 JSON 轉向 SQLite 存儲，提供 ACID 事務支持。
+-API 化：整合 FastAPI，讓系統能從 CLI 擴展至 Web 與 Mobile App。
+-智慧分配邏輯：實作 v1 預留的 Order 類別，根據庫存自動計算「候補名單」。
