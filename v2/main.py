@@ -4,18 +4,6 @@ from tomlkit import datetime
 from storage import JSONStorage
 from models import Order, Product, Demand
 
-def print_help():
-    print("🚀 v1.0 指令使用說明:")
-    print(f"  {'add-prod':<15} <名稱> <箱入數> <單價>")
-    print(f"  {'demand':<15} <商品ID> <使用者> <數量>")
-    print(f"  {'status':<15} <商品ID>")
-    print(f"  {'delete-prod':<15} <商品ID> (連帶刪除認購)")
-    print(f"  {'cancel-demand':<15} <商品ID> <使用者>")
-    print(f"  {'clear':<15} 重置所有資料庫內容")
-    print("-"*50)
-    print("範例: python main.py add-prod 蛋黃酥 10 50")
-    print("="*50 + "\n")
-    
 def main():
     db = JSONStorage()
     parser = argparse.ArgumentParser(description="CGB-Engine v2.0")
